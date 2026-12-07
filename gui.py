@@ -20,6 +20,9 @@ def _read_version():
 
 VERSION = _read_version()
 
+# RC channel entries, shown in the "RC Channels" window instead of the main one
+RC_STATUS_NAMES = {k: v for k, v in u.STATUS_NAMES.items() if k >= u.STATUS_RC_CH_FIRST}
+
 TRANSLATIONS = {
     "en": {
         "serial_port": "Serial Port",
@@ -28,6 +31,9 @@ TRANSLATIONS = {
         "disconnect": "Disconnect",
         "parameters": "Parameters",
         "status": "Status",
+        "esc_status": "Motor Driver",
+        "rc_channels": "RC Channels",
+        "esc_unsupported": "Firmware does not report the motor driver state",
         "fw_upgrade": "Firmware Upgrade",
         "browse": "Browse",
         "upgrade": "Upgrade",
@@ -62,6 +68,9 @@ TRANSLATIONS = {
         "disconnect": "中斷連線",
         "parameters": "參數",
         "status": "狀態",
+        "esc_status": "馬達驅動器",
+        "rc_channels": "遙控通道",
+        "esc_unsupported": "此韌體不支援回報馬達驅動器狀態",
         "fw_upgrade": "韌體更新",
         "browse": "瀏覽...",
         "upgrade": "更新",
@@ -197,13 +206,80 @@ class ParameterWindow:
         self.win.destroy()
 
 
+def _build_entries(frame, names, first_row=1, columns=2):
+    """Grid read-only label/entry pairs in `columns` column pairs, return {key: entry}."""
+    entries = {}
+    keys = list(names)
+    rows_per_column = -(-len(keys) // columns)
+    for n, key in enumerate(keys):
+        row = n % rows_per_column + first_row
+        col = (n // rows_per_column) * 2
+        ttk.Label(frame, text=names[key]).grid(
+            row=row, column=col, sticky=tk.W, padx=(10, 0) if col else 0)
+        entries[key] = ttk.Entry(frame, width=10, state="readonly")
+        entries[key].grid(row=row, column=col + 1, padx=5)
+    return entries
+
+
+def _fill_entries(entries, values):
+    for key, entry in entries.items():
+        entry.config(state="normal")
+        entry.delete(0, tk.END)
+        entry.insert(0, values.get(key, ""))
+        entry.config(state="readonly")
+
+
+class StatusWindow:
+    """Small read-only window showing a group of live status values."""
+
+    def __init__(self, parent, mower_gui, title_key, names, on_close, x_offset=0):
+        self.mower_gui = mower_gui
+        self.title_key = title_key
+        self._on_close_cb = on_close
+        self.win = tk.Toplevel(parent)
+        self.win.resizable(False, False)
+        self.win.transient(parent)
+        self.win.protocol("WM_DELETE_WINDOW", self.close)
+
+        frame = ttk.Frame(self.win, padding="10")
+        frame.grid(row=0, column=0)
+        self.title_label = ttk.Label(frame, style="Title.TLabel")
+        self.title_label.grid(row=0, columnspan=4, pady=5)
+        self.entries = _build_entries(frame, names)
+
+        self.update_texts()
+
+        # Place next to the main window
+        self.win.withdraw()
+        self.win.update_idletasks()
+        x = parent.winfo_x() + parent.winfo_width() + 10 + x_offset
+        y = parent.winfo_y()
+        self.win.geometry(f"+{x}+{y}")
+        self.win.deiconify()
+
+    def update_texts(self):
+        text = self.mower_gui.tr(self.title_key)
+        self.win.title(text)
+        self.title_label.config(text=text)
+
+    def fill(self, values):
+        _fill_entries(self.entries, values)
+
+    def close(self):
+        self._on_close_cb()
+        self.win.destroy()
+
+
 class MowerGUI:
     def __init__(self, root):
         self.client = None
         self.read_ok = False
+        self.esc_supported = False
         self.root = root
         self.root.resizable(False, False)
         self.param_window = None
+        self.rc_window = None
+        self.esc_window = None
         self.params = {}
         self.current_param_names = {}
         self.lang = get_system_language()
@@ -232,30 +308,36 @@ class MowerGUI:
         self.refresh_btn.grid(row=0, column=1)
 
         # Buttons Frame
+        # Each row is its own centered frame. Button widths are equalized in
+        # pixels by _equalize_buttons() (no character-based width, which
+        # renders differently on macOS and Windows).
         button_frame = ttk.Frame(main_frame)
         button_frame.grid(row=1, column=0, pady=5)
-        self.connect_btn = ttk.Button(button_frame, command=self.connect)
-        self.connect_btn.grid(row=0, column=0, padx=10, pady=2)
-        self.param_btn = ttk.Button(button_frame, command=self.open_param_window, state="disabled")
-        self.param_btn.grid(row=0, column=1, padx=10, pady=2)
-        self.lang_btn = ttk.Button(button_frame, command=self.toggle_language)
-        self.lang_btn.grid(row=0, column=2, padx=10, pady=2)
+        conn_row = ttk.Frame(button_frame)
+        conn_row.grid(row=0, column=0, pady=2)
+        window_row = ttk.Frame(button_frame)
+        window_row.grid(row=1, column=0, pady=2)
+        btn_grid = dict(sticky=(tk.W, tk.E), padx=5)
+        self.connect_btn = ttk.Button(conn_row, command=self.connect)
+        self.connect_btn.grid(row=0, column=0, **btn_grid)
+        self.lang_btn = ttk.Button(conn_row, command=self.toggle_language)
+        self.lang_btn.grid(row=0, column=1, **btn_grid)
+        self.param_btn = ttk.Button(window_row, command=self.open_param_window, state="disabled")
+        self.param_btn.grid(row=0, column=0, **btn_grid)
+        self.rc_btn = ttk.Button(window_row, command=self.open_rc_window, state="disabled")
+        self.rc_btn.grid(row=0, column=1, **btn_grid)
+        self.esc_btn = ttk.Button(window_row, command=self.open_esc_window, state="disabled")
+        self.esc_btn.grid(row=0, column=2, **btn_grid)
+        self.main_buttons = (self.connect_btn, self.lang_btn,
+                             self.param_btn, self.rc_btn, self.esc_btn)
 
         # Status frame
         status_frame = ttk.Frame(main_frame)
         status_frame.grid(row=2, column=0, pady=5)
         self.status_label = ttk.Label(status_frame, style="Title.TLabel")
-        self.status_label.grid(columnspan=4, pady=5)
-        self.status = {}
-        # Wrap status entries into two label/value column pairs
-        rows_per_column = (len(u.STATUS_NAMES) + 1) // 2
-        for i, name in u.STATUS_NAMES.items():
-            row = i % rows_per_column + 1
-            col = (i // rows_per_column) * 2
-            ttk.Label(status_frame, text=name).grid(
-                row=row, column=col, sticky=tk.W, padx=(10, 0) if col else 0)
-            self.status[i] = ttk.Entry(status_frame, width=10, state="readonly")
-            self.status[i].grid(row=row, column=col+1, padx=5)
+        self.status_label.grid(columnspan=2, pady=5)
+        main_names = {k: v for k, v in u.STATUS_NAMES.items() if k not in RC_STATUS_NAMES}
+        self.status = _build_entries(status_frame, main_names, columns=1)
 
         # Firmware upgrade frame
         fw_frame = ttk.Frame(main_frame)
@@ -290,8 +372,9 @@ class MowerGUI:
     def toggle_language(self):
         self.lang = "zh_TW" if self.lang == "en" else "en"
         self._update_texts()
-        if self.param_window is not None:
-            self.param_window.update_texts()
+        for w in (self.param_window, self.rc_window, self.esc_window):
+            if w is not None:
+                w.update_texts()
 
     def _update_texts(self):
         self.port_label.config(text=self.tr("serial_port"))
@@ -300,10 +383,22 @@ class MowerGUI:
         self.param_btn.config(text=self.tr("parameters"))
         self.lang_btn.config(text=self.tr("lang_btn"))
         self.status_label.config(text=self.tr("status"))
+        self.rc_btn.config(text=self.tr("rc_channels"))
+        self.esc_btn.config(text=self.tr("esc_status"))
         self.fw_label.config(text=self.tr("fw_upgrade"))
         self.browse_btn.config(text=self.tr("browse"))
         self.upgrade_btn.config(text=self.tr("upgrade"))
         self.log_frame.config(text=self.tr("log"))
+        self._equalize_buttons()
+
+    def _equalize_buttons(self):
+        """Give all main buttons the width of the widest one, in pixels."""
+        self.root.update_idletasks()
+        # Column minsize includes the button's horizontal padding (padx on both sides)
+        width = max(b.winfo_reqwidth() + 2 * int(b.grid_info()["padx"])
+                    for b in self.main_buttons)
+        for b in self.main_buttons:
+            b.master.columnconfigure(b.grid_info()["column"], minsize=width)
 
     # === UI helper functions ===
     def refresh_ports(self):
@@ -328,6 +423,22 @@ class MowerGUI:
             return
         self.param_window = ParameterWindow(self.root, self)
 
+    def open_rc_window(self):
+        if self.rc_window is not None:
+            self.rc_window.win.lift()
+            return
+        self.rc_window = StatusWindow(
+            self.root, self, "rc_channels", RC_STATUS_NAMES,
+            on_close=lambda: setattr(self, "rc_window", None))
+
+    def open_esc_window(self):
+        if self.esc_window is not None:
+            self.esc_window.win.lift()
+            return
+        self.esc_window = StatusWindow(
+            self.root, self, "esc_status", u.DRV_STATUS_NAMES,
+            on_close=lambda: setattr(self, "esc_window", None), x_offset=30)
+
     def is_readonly(self, param_id):
         return "Time" in self.current_param_names.get(param_id, "")
 
@@ -348,7 +459,11 @@ class MowerGUI:
             self.client = None
             return
         self.connect_btn.config(text=self.tr("disconnect"), command=self.disconnect)
+        self._equalize_buttons()
         self.param_btn.config(state="enabled")
+        self.rc_btn.config(state="enabled")
+        self.esc_btn.config(state="enabled")
+        self.esc_supported = True  # cleared on the first "Invalid command"
         if self.param_window is not None:
             self.param_window._build(self.current_param_names)
         self._poll_state()
@@ -358,7 +473,10 @@ class MowerGUI:
             self.client.close()
             self.client = None
         self.connect_btn.config(text=self.tr("connect"), command=self.connect)
+        self._equalize_buttons()
         self.param_btn.config(state="disabled")
+        self.rc_btn.config(state="disabled")
+        self.esc_btn.config(state="disabled")
         self.log(self.tr("disconnected"))
         self.read_ok = False
         self.current_param_names = {}
@@ -366,10 +484,10 @@ class MowerGUI:
         if self.param_window is not None:
             self.param_window.clear()
 
-        for s in u.STATUS_NAMES:
-            self.status[s].config(state="normal")
-            self.status[s].delete(0, tk.END)
-            self.status[s].config(state="readonly")
+        _fill_entries(self.status, {})
+        for w in (self.rc_window, self.esc_window):
+            if w is not None:
+                w.fill({})
 
     def read_params(self):
         if self.client is None:
@@ -399,11 +517,28 @@ class MowerGUI:
             self.log(self.tr("error", e=e))
             self.disconnect()
             return False
-        for s in u.STATUS_NAMES:
-            self.status[s].config(state="normal")
-            self.status[s].delete(0, tk.END)
-            self.status[s].insert(0, state.get(s, ""))
-            self.status[s].config(state="readonly")
+        _fill_entries(self.status, state)
+        if self.rc_window is not None:
+            self.rc_window.fill(state)
+
+        # The ESC is only queried while its window is open
+        if self.esc_window is not None and self.esc_supported:
+            try:
+                esc_state = self.client.get_state_drv()
+            except RuntimeError as e:
+                if u.ERROR_NAMES[u.USB_ERR_INVALID_CMD] not in str(e):
+                    self.log(self.tr("error", e=e))
+                    self.disconnect()
+                    return False
+                # older firmware or firmware without the RS485 driver
+                self.esc_supported = False
+                self.log(self.tr("esc_unsupported"))
+                esc_state = {}
+            except Exception as e:
+                self.log(self.tr("error", e=e))
+                self.disconnect()
+                return False
+            self.esc_window.fill(esc_state)
         return True
 
     def _poll_state(self):

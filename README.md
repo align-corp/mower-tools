@@ -1,12 +1,15 @@
 # Mower Tools
 
-A desktop application for configuring and monitoring a lawn mower robot controller via USB serial connection. Provides both a graphical interface (Tkinter) and a command-line interface.
+A desktop application for configuring and monitoring a lawn mower robot controller via USB serial connection.
+Provides both a graphical interface (Tkinter) and a command-line interface.
+v1.x requires mower-firmware v2.x or greater
 
 ## Features
 
 - Auto-detection of Mower controllers on available serial ports
 - Read and write configuration parameters (blade encoder, hysteresis, choke, etc.)
 - Real-time status monitoring (voltage, RPM, engine state, blade position)
+- RS485 motor driver (ESC) monitoring (faults, RPM, current, temperature)
 - Track engine and mower runtime statistics
 - Firmware version check and device reboot
 
@@ -31,6 +34,7 @@ uv run gui.py
 ```
 uv run cli.py version          # Get firmware version
 uv run cli.py state            # Get device state
+uv run cli.py esc              # Get RS485 motor driver (ESC) state
 uv run cli.py get              # Read all parameters
 uv run cli.py get 0            # Read a specific parameter
 uv run cli.py set 0 100        # Write a parameter value

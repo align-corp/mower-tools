@@ -8,6 +8,7 @@ import time
 
 # Protocol constants
 USB_PROTO_HEADER = 0xA1
+USB_PROTO_MAX_PAYLOAD = 128  # must match firmware lib/UsbProtocol/UsbProtocol.h
 
 # Command codes
 USB_CMD_GET_PARAM = 0x01
@@ -15,6 +16,7 @@ USB_CMD_SET_PARAM = 0x02
 USB_CMD_GET_STATE = 0x03
 USB_CMD_GET_VERSION = 0x04
 USB_CMD_REBOOT = 0x05
+USB_CMD_GET_STATE_DRV = 0x07
 USB_CMD_RESPONSE_OK = 0x80
 USB_CMD_RESPONSE_ERR = 0x81
 
@@ -87,6 +89,36 @@ RC_PROTOCOL_NAMES = {
     2: "CRSF",
 }
 
+# RS485 motor driver (ESC) state, keys of get_state_drv()
+DRV_STATUS_NAMES = {
+    0: "ESC online",
+    1: "M1 fault",
+    2: "M2 fault",
+    3: "M1 RPM",
+    4: "M2 RPM",
+    5: "M1 current",
+    6: "M2 current",
+    7: "M1 command",
+    8: "M2 command",
+    9: "ESC temperature [C]",
+    10: "ESC voltage",
+    11: "ESC mode",
+}
+
+# Per motor fault codes reported by the driver
+DRV_FAULT_NAMES = {
+    0: "OK",
+    1: "overcurrent",
+    2: "phase loss/stall",
+    3: "over temperature",
+}
+
+# Mixing mode reported by the driver
+DRV_MODE_NAMES = {
+    0: "no mixing",
+    1: "mixing",
+}
+
 # PARAM_BLADE_BITMASK bit definitions
 BLADE_BITMASK_ENCODER_SELECT = 0x01  # bit 0: 0=Encoder A, 1=Encoder B
 
@@ -127,6 +159,8 @@ class UsbProtocolClient:
 
     def _send_packet(self, cmd, payload):
         """Send a protocol packet"""
+        if len(payload) > USB_PROTO_MAX_PAYLOAD:
+            raise ValueError(f"Payload too long: {len(payload)} > {USB_PROTO_MAX_PAYLOAD}")
         packet = bytearray([USB_PROTO_HEADER, cmd, len(payload)])
         packet.extend(payload)
         crc = self._calculate_checksum(cmd, payload)
@@ -151,6 +185,8 @@ class UsbProtocolClient:
             raise RuntimeError("Incomplete packet (cmd/len)")
 
         cmd, length = data[0], data[1]
+        if length > USB_PROTO_MAX_PAYLOAD:
+            raise RuntimeError(f"Invalid payload length: {length} > {USB_PROTO_MAX_PAYLOAD}")
 
         # Read payload + checksum (2 bytes)
         data = self.ser.read(length + 2)
@@ -319,6 +355,56 @@ class UsbProtocolClient:
                 state[STATUS_RC_CH_FIRST + ch] = pwm
 
         return state
+
+    def get_state_drv(self):
+        """
+        Get RS485 motor driver (ESC) state
+
+        Returns:
+            Dictionary keyed like DRV_STATUS_NAMES. Telemetry values are from
+            the last frame received: only meaningful while "ESC online" is YES.
+
+        Raises:
+            RuntimeError "Invalid command" on firmware without a motor driver
+        """
+        # Send request
+        self._send_packet(USB_CMD_GET_STATE_DRV, [])
+
+        # Receive response
+        cmd, payload = self._receive_packet()
+
+        # Check for error
+        if cmd == USB_CMD_RESPONSE_ERR:
+            error_code = payload[0] if len(payload) > 0 else 0
+            error_msg = ERROR_NAMES.get(error_code, f"Unknown error {error_code}")
+            raise RuntimeError(f"Error: {error_msg}")
+
+        # Validate response
+        if cmd != USB_CMD_RESPONSE_OK or len(payload) != 18:
+            raise RuntimeError(f"Invalid response: cmd={cmd:02X}, len={len(payload)}")
+
+        # Parse response: [ONLINE] [FAULT1] [FAULT2] [VOLTAGE] [TEMP]
+        #                 [RPM1] [RPM2] [CUR1] [CUR2] [MODE] [CMD1] [CMD2]
+        (online, fault1, fault2, voltage, temp,
+         rpm1, rpm2, cur1, cur2, mode, cmd1, cmd2) = struct.unpack('<BBBBBhhhhBhh', payload)
+
+        def fault_name(f):
+            return DRV_FAULT_NAMES.get(f, f"unknown ({f})")
+
+        return {
+            0: "YES" if online else "NO",
+            1: fault_name(fault1),
+            2: fault_name(fault2),
+            3: rpm1,
+            4: rpm2,
+            5: cur1,
+            6: cur2,
+            7: cmd1,
+            8: cmd2,
+            9: temp,
+            10: voltage,
+            11: DRV_MODE_NAMES.get(mode, f"unknown ({mode})"),
+        }
 
     def reboot(self):
         """

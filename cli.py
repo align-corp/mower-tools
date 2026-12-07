@@ -13,6 +13,7 @@ Usage:
     python cli.py set <param_id> <value>  # Set parameter value
     python cli.py version                 # Get firmware version
     python cli.py state                   # Get device state (voltage, RPM, engine, RC channels)
+    python cli.py esc                     # Get RS485 motor driver (ESC) state
     python cli.py reboot                  # Reboot device
 
 Options:
@@ -87,6 +88,11 @@ def main():
             for i, s in u.STATUS_NAMES.items():
                 if i in state:
                     print(f"{s}: {state[i]}")
+
+        elif command == 'esc':
+            state = client.get_state_drv()
+            for i, s in u.DRV_STATUS_NAMES.items():
+                print(f"{s}: {state[i]}")
 
         elif command == 'reboot':
             client.reboot()

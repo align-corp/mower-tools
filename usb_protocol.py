@@ -94,14 +94,14 @@ DRV_STATUS_NAMES = {
     0: "ESC online",
     1: "M1 fault",
     2: "M2 fault",
-    3: "M1 RPM",
-    4: "M2 RPM",
+    3: "Reserved", # M1 RPM
+    4: "Reserved", # M2 RPM
     5: "M1 current",
     6: "M2 current",
     7: "M1 command",
     8: "M2 command",
     9: "ESC temperature [C]",
-    10: "ESC voltage",
+    10: "Reserved", # Voltage
     11: "ESC mode",
 }
 

@@ -206,19 +206,57 @@ class ParameterWindow:
         self.win.destroy()
 
 
-def _build_entries(frame, names, first_row=1, columns=2):
-    """Grid read-only label/entry pairs in `columns` column pairs, return {key: entry}."""
-    entries = {}
+class ChannelBar(ttk.Frame):
+    """Center-zero bar and percentage of an RC channel: 1000 -> -100%, 1500 -> 0%, 2000 -> 100%."""
+    WIDTH, HEIGHT = 120, 14
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.canvas = tk.Canvas(self, width=self.WIDTH, height=self.HEIGHT, bg="#e6e6e6",
+                                highlightthickness=0, bd=0)
+        self.canvas.grid(row=0, column=0)
+        mid = self.WIDTH // 2
+        self._fill = self.canvas.create_rectangle(mid, 0, mid, self.HEIGHT,
+                                                  fill="#4a90d9", width=0)
+        self.canvas.create_line(mid, 0, mid, self.HEIGHT, fill="#606060")
+        self.canvas.create_rectangle(0, 0, self.WIDTH - 1, self.HEIGHT - 1, outline="#a0a0a0")
+        self.pct_label = ttk.Label(self, width=5, anchor=tk.E)
+        self.pct_label.grid(row=0, column=1, padx=(5, 0))
+
+    def set(self, pwm):
+        mid = self.WIDTH // 2
+        # Missing (disconnected) or 0 means there is no channel value to show
+        if not isinstance(pwm, int) or pwm == 0:
+            self.canvas.coords(self._fill, mid, 0, mid, self.HEIGHT)
+            self.pct_label.config(text="")
+            return
+        pct = (pwm - 1500) / 5
+        x = mid + max(-100, min(100, pct)) * mid / 100  # the bar stops at +/-100%
+        self.canvas.coords(self._fill, min(x, mid), 0, max(x, mid), self.HEIGHT)
+        self.pct_label.config(text=f"{round(pct)}%")
+
+
+def _build_entries(frame, names, first_row=1, columns=2, bars=False, entry_width=10):
+    """Grid read-only label/entry pairs in `columns` column groups.
+
+    With `bars`, each entry is followed by a ChannelBar.
+    Returns ({key: entry}, {key: bar}).
+    """
+    entries, bar_widgets = {}, {}
+    span = 3 if bars else 2
     keys = list(names)
     rows_per_column = -(-len(keys) // columns)
     for n, key in enumerate(keys):
         row = n % rows_per_column + first_row
-        col = (n // rows_per_column) * 2
+        col = (n // rows_per_column) * span
         ttk.Label(frame, text=names[key]).grid(
             row=row, column=col, sticky=tk.W, padx=(10, 0) if col else 0)
-        entries[key] = ttk.Entry(frame, width=10, state="readonly")
+        entries[key] = ttk.Entry(frame, width=entry_width, state="readonly")
         entries[key].grid(row=row, column=col + 1, padx=5)
-    return entries
+        if bars:
+            bar_widgets[key] = ChannelBar(frame)
+            bar_widgets[key].grid(row=row, column=col + 2)
+    return entries, bar_widgets
 
 
 def _fill_entries(entries, values):
@@ -232,7 +270,8 @@ def _fill_entries(entries, values):
 class StatusWindow:
     """Small read-only window showing a group of live status values."""
 
-    def __init__(self, parent, mower_gui, title_key, names, on_close, x_offset=0):
+    def __init__(self, parent, mower_gui, title_key, names, on_close, x_offset=0,
+                 columns=2, bars=False, entry_width=10):
         self.mower_gui = mower_gui
         self.title_key = title_key
         self._on_close_cb = on_close
@@ -244,8 +283,9 @@ class StatusWindow:
         frame = ttk.Frame(self.win, padding="10")
         frame.grid(row=0, column=0)
         self.title_label = ttk.Label(frame, style="Title.TLabel")
-        self.title_label.grid(row=0, columnspan=4, pady=5)
-        self.entries = _build_entries(frame, names)
+        self.title_label.grid(row=0, columnspan=(3 if bars else 2) * columns, pady=5)
+        self.entries, self.bars = _build_entries(frame, names, columns=columns, bars=bars,
+                                                 entry_width=entry_width)
 
         self.update_texts()
 
@@ -264,6 +304,8 @@ class StatusWindow:
 
     def fill(self, values):
         _fill_entries(self.entries, values)
+        for key, bar in self.bars.items():
+            bar.set(values.get(key))
 
     def close(self):
         self._on_close_cb()
@@ -337,7 +379,7 @@ class MowerGUI:
         self.status_label = ttk.Label(status_frame, style="Title.TLabel")
         self.status_label.grid(columnspan=2, pady=5)
         main_names = {k: v for k, v in u.STATUS_NAMES.items() if k not in RC_STATUS_NAMES}
-        self.status = _build_entries(status_frame, main_names, columns=1)
+        self.status, _ = _build_entries(status_frame, main_names, columns=1)
 
         # Firmware upgrade frame
         fw_frame = ttk.Frame(main_frame)
@@ -429,7 +471,8 @@ class MowerGUI:
             return
         self.rc_window = StatusWindow(
             self.root, self, "rc_channels", RC_STATUS_NAMES,
-            on_close=lambda: setattr(self, "rc_window", None))
+            on_close=lambda: setattr(self, "rc_window", None),
+            columns=1, bars=True, entry_width=5)
 
     def open_esc_window(self):
         if self.esc_window is not None:
@@ -437,7 +480,7 @@ class MowerGUI:
             return
         self.esc_window = StatusWindow(
             self.root, self, "esc_status", u.DRV_STATUS_NAMES,
-            on_close=lambda: setattr(self, "esc_window", None), x_offset=30)
+            on_close=lambda: setattr(self, "esc_window", None))
 
     def is_readonly(self, param_id):
         return "Time" in self.current_param_names.get(param_id, "")

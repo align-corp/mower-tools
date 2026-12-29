@@ -28,7 +28,20 @@ USB_ERR_PARAM_ACCESS = 0x04
 USB_ERR_INVALID_LENGTH = 0x05
 
 # Parameter names for reference
-# Version >= 0.3
+# Version <= 0.2
+PARAM_NAMES_V0 = {
+    0: "Blade encoder min",
+    1: "Blade encoder max",
+    2: "Blade encoder now",
+    3: "Blade hysteresis start",
+    4: "Blade hysteresis stop",
+    5: "Blade setting bitmask",
+    6: "Time engine [min]",
+    7: "Time mower [min]",
+    8: "Engine Choke CH",
+}
+
+# Version >= 0.3, < 2.0
 PARAM_NAMES_V1 = {
     0: "Time engine [min]",
     1: "Time mower [min]",
@@ -43,28 +56,25 @@ PARAM_NAMES_V1 = {
     10: "Blade setting bitmask",
 }
 
-# Version <= 0.2
-PARAM_NAMES_V0 = {
-    0: "Blade encoder min",
-    1: "Blade encoder max",
-    2: "Blade encoder now",
-    3: "Blade hysteresis start",
-    4: "Blade hysteresis stop",
-    5: "Blade setting bitmask",
-    6: "Time engine [min]",
-    7: "Time mower [min]",
-    8: "Engine Choke CH",
+# Version >= 2.0
+PARAM_NAMES_V2 = {
+    **PARAM_NAMES_V1,
+    11: "Blade height min [cm]",
+    12: "Blade height max [cm]",
+    13: "M1 fault",  # last driver fault code, latched; set 0 to clear
+    14: "M2 fault",
 }
 
-PARAM_REVISIONS = {0: PARAM_NAMES_V0, 1: PARAM_NAMES_V1}
-LATEST_REVISION = 1
+PARAM_REVISIONS = [PARAM_NAMES_V0, PARAM_NAMES_V1, PARAM_NAMES_V2]  # index = FRAM revision
 
 
 def revision_from_version(major, minor):
     """Determine FRAM revision from firmware version"""
     if major == 0 and minor <= 2:
         return 0
-    return 1
+    if major < 2:
+        return 1
+    return 2
 
 
 STATUS_NAMES = {
@@ -143,7 +153,7 @@ class UsbProtocolClient:
         """
         self.ser = serial.Serial(port, baudrate, timeout=timeout)
         time.sleep(0.1)  # Wait for connection to stabilize
-        self.param_revision = LATEST_REVISION
+        self.param_revision = len(PARAM_REVISIONS)-1
 
     @property
     def param_names(self):

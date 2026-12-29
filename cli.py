@@ -15,9 +15,6 @@ Usage:
     python cli.py state                   # Get device state (voltage, RPM, engine, RC channels)
     python cli.py esc                     # Get RS485 motor driver (ESC) state
     python cli.py reboot                  # Reboot device
-
-Options:
-    --fram <0|1>                          # Select FRAM revision (default: latest)
 """
 
 import usb_protocol as u
@@ -29,18 +26,12 @@ PORT = '/dev/tty.usbmodem14101'  # Common for macOS
 
 def main():
     """Command-line interface"""
-    # Parse optional --fram flag
     args = sys.argv[:]
-    fram_revision = u.LATEST_REVISION
-    if '--fram' in args:
-        idx = args.index('--fram')
-        fram_revision = int(args[idx + 1])
-        del args[idx:idx + 2]
 
     if len(args) < 2:
         print(__doc__)
-        print(f"\nParameter IDs (FRAM revision {fram_revision}):")
-        for pid, name in u.PARAM_REVISIONS[fram_revision].items():
+        print("\nParameter IDs (latest FRAM revision):")
+        for pid, name in u.PARAM_REVISIONS[-1].items():
             print(f"  {pid}: {name}")
         sys.exit(1)
 
@@ -52,7 +43,7 @@ def main():
 
     try:
         client = u.UsbProtocolClient(port)
-        client.param_revision = fram_revision
+        client.get_version()  # sets param_revision from the firmware version
 
         if command == 'get':
             if len(args) < 3:

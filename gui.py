@@ -34,6 +34,9 @@ TRANSLATIONS = {
         "esc_status": "Motor Driver",
         "rc_channels": "RC Channels",
         "esc_unsupported": "Firmware does not report the motor driver state",
+        "set_drv_params": "Set default driver parameters",
+        "drv_params_set_ok": "Driver parameters set, reboot the mower",
+        "drv_params_unsupported": "Firmware does not support setting driver parameters",
         "fw_upgrade": "Firmware Upgrade",
         "browse": "Browse",
         "upgrade": "Upgrade",
@@ -71,6 +74,9 @@ TRANSLATIONS = {
         "esc_status": "馬達驅動器",
         "rc_channels": "遙控通道",
         "esc_unsupported": "此韌體不支援回報馬達驅動器狀態",
+        "set_drv_params": "設定驅動器參數",
+        "drv_params_set_ok": "驅動器參數已設定，請重新開機割草機",
+        "drv_params_unsupported": "此韌體不支援設定驅動器參數",
         "fw_upgrade": "韌體更新",
         "browse": "瀏覽...",
         "upgrade": "更新",
@@ -271,7 +277,7 @@ class StatusWindow:
     """Small read-only window showing a group of live status values."""
 
     def __init__(self, parent, mower_gui, title_key, names, on_close, x_offset=0,
-                 columns=2, bars=False, entry_width=10):
+                 columns=2, bars=False, entry_width=10, actions=()):
         self.mower_gui = mower_gui
         self.title_key = title_key
         self._on_close_cb = on_close
@@ -287,6 +293,17 @@ class StatusWindow:
         self.entries, self.bars = _build_entries(frame, names, columns=columns, bars=bars,
                                                  entry_width=entry_width)
 
+        # Optional row of buttons below the values, given as (text_key, command)
+        self.action_btns = []
+        if actions:
+            grid_columns, grid_rows = frame.grid_size()
+            btn_frame = ttk.Frame(frame)
+            btn_frame.grid(row=grid_rows, columnspan=grid_columns, pady=(10, 0))
+            for i, (text_key, command) in enumerate(actions):
+                btn = ttk.Button(btn_frame, command=command)
+                btn.grid(row=0, column=i, padx=5)
+                self.action_btns.append((btn, text_key))
+
         self.update_texts()
 
         # Place next to the main window
@@ -301,6 +318,8 @@ class StatusWindow:
         text = self.mower_gui.tr(self.title_key)
         self.win.title(text)
         self.title_label.config(text=text)
+        for btn, text_key in self.action_btns:
+            btn.config(text=self.mower_gui.tr(text_key))
 
     def fill(self, values):
         _fill_entries(self.entries, values)
@@ -480,7 +499,26 @@ class MowerGUI:
             return
         self.esc_window = StatusWindow(
             self.root, self, "esc_status", u.DRV_STATUS_NAMES,
-            on_close=lambda: setattr(self, "esc_window", None))
+            on_close=lambda: setattr(self, "esc_window", None),
+            actions=[("set_drv_params", self.set_drv_params)])
+
+    def set_drv_params(self):
+        if self.client is None:
+            self.log(self.tr("connect_first"))
+            return
+        # Look the param up by name: its ID depends on the FRAM revision
+        param_id = next((i for i, name in self.current_param_names.items()
+                         if name == "M1 fault"), None)
+        if param_id is None:
+            self.log(self.tr("drv_params_unsupported"))
+            return
+        try:
+            self.client.set_param(param_id, u.DRV_SET_PARAMS_MAGIC)
+        except Exception as e:
+            self.log(self.tr("param_write_err", e=e))
+            self.disconnect()
+            return
+        self.log(self.tr("drv_params_set_ok"))
 
     def is_readonly(self, param_id):
         return "Time" in self.current_param_names.get(param_id, "")
@@ -495,6 +533,7 @@ class MowerGUI:
         try:
             major, minor = self.client.get_version()
             self.log(self.tr("connected", major=major, minor=minor))
+            drv_supported = u.has_motor_driver(major, minor)
             self.current_param_names = self.client.param_names
         except Exception as e:
             self.log(self.tr("no_answer", e=e))
@@ -505,8 +544,11 @@ class MowerGUI:
         self._equalize_buttons()
         self.param_btn.config(state="enabled")
         self.rc_btn.config(state="enabled")
-        self.esc_btn.config(state="enabled")
-        self.esc_supported = True  # cleared on the first "Invalid command"
+        self.esc_btn.config(state="enabled" if drv_supported else "disabled")
+        # also cleared on the first "Invalid command"
+        self.esc_supported = drv_supported
+        if not drv_supported and self.esc_window is not None:
+            self.esc_window.close()  # left open from a previous connection
         if self.param_window is not None:
             self.param_window._build(self.current_param_names)
         self._poll_state()

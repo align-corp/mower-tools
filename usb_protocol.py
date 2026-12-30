@@ -67,6 +67,9 @@ PARAM_NAMES_V2 = {
 
 PARAM_REVISIONS = [PARAM_NAMES_V0, PARAM_NAMES_V1, PARAM_NAMES_V2]  # index = FRAM revision
 
+# Magic value written to the "M1 fault" param to set the driver parameters
+DRV_SET_PARAMS_MAGIC = 1111
+
 
 def revision_from_version(major, minor):
     """Determine FRAM revision from firmware version"""
@@ -75,6 +78,11 @@ def revision_from_version(major, minor):
     if major < 2:
         return 1
     return 2
+
+
+def has_motor_driver(major, minor):
+    """True if the firmware supports the RS485 motor driver (version > 2.0)"""
+    return (major, minor) >= (2, 0)
 
 
 STATUS_NAMES = {
